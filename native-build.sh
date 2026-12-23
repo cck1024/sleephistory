@@ -24,8 +24,7 @@ echo "Starting compilation..."
 # Build the project
 # '--build .' is the platform-agnostic way to invoke the underlying build tool
 # '-j $(nproc)' uses all available CPU cores for faster compilation
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build . --config Release -j $(nproc)
+cmake --build . --config Release -j "$(nproc)"
 
 # Check if the build process succeeded
 if [ $? -eq 0 ]; then

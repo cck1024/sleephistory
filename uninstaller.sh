@@ -27,14 +27,12 @@ echo -e "${MAG}========================================${NC}"
 echo -e "${MAG}   sleephistory Uninstaller Started     ${NC}"
 echo -e "${MAG}========================================${NC}\n"
 
-# Define paths
-LOCAL_BIN="$HOME/.local/bin/sleephistory"
-LOCAL_ICON="$HOME/.local/share/icons/sleephistory.png"
-LOCAL_DESKTOP="$HOME/.local/share/applications/sleephistory.desktop"
-
-GLOBAL_BIN="/usr/local/bin/sleephistory"
-GLOBAL_ICON="/usr/share/pixmaps/sleephistory.png"
-GLOBAL_DESKTOP="/usr/share/applications/sleephistory.desktop"
+# Use sudo only when it is actually needed (global files, non root)
+if [ "$(id -u)" -eq 0 ]; then
+    SUDO=""
+else
+    SUDO="sudo"
+fi
 
 # Variables to track what was uninstalled
 LOCAL_UNINSTALLED=false
@@ -45,13 +43,30 @@ DATA_UNINSTALLED=false
 resolve_user_home() {
     if [ -n "${SUDO_USER:-}" ] && [ -n "${SUDO_UID:-}" ]; then
         local user_home
-        user_home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+        user_home=$(getent passwd "$SUDO_USER" | cut -d: -f6 || true)
         if [ -n "$user_home" ]; then
             printf '%s\n' "$user_home"
             return 0
         fi
     fi
     printf '%s\n' "$HOME"
+}
+
+# Prints the version of an installed binary (nothing if not determinable)
+get_installed_version() {
+    local bin="$1"
+    local output
+
+    if [ ! -x "$bin" ]; then
+        return 1
+    fi
+
+    output=$("$bin" -v 2>/dev/null | head -n 1 || true)
+    if [[ "$output" =~ sleephistory[[:space:]]+([0-9]+(\.[0-9]+)*) ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return 0
+    fi
+    return 1
 }
 
 # Mirrors the resolution used by the program itself (see JournalBackend.cpp):
@@ -93,6 +108,17 @@ safe_remove_dir() {
     rm -rf -- "$target"
 }
 
+# Define paths (based on the real user's home, also when run with sudo)
+USER_HOME=$(resolve_user_home)
+
+LOCAL_BIN="$USER_HOME/.local/bin/sleephistory"
+LOCAL_ICON="$USER_HOME/.local/share/icons/sleephistory.png"
+LOCAL_DESKTOP="$USER_HOME/.local/share/applications/sleephistory.desktop"
+
+GLOBAL_BIN="/usr/local/bin/sleephistory"
+GLOBAL_ICON="/usr/share/pixmaps/sleephistory.png"
+GLOBAL_DESKTOP="/usr/share/applications/sleephistory.desktop"
+
 # ---------------------------------------------------------
 # STEP 1: Check for Local Installation
 # ---------------------------------------------------------
@@ -108,6 +134,10 @@ if [ ${#LOCAL_FILES_FOUND[@]} -gt 0 ]; then
     for file in "${LOCAL_FILES_FOUND[@]}"; do
         echo " - $file"
     done
+    local_version=$(get_installed_version "$LOCAL_BIN" || true)
+    if [ -n "$local_version" ]; then
+        echo " - version: $local_version"
+    fi
     echo ""
     
     if ask_confirm "Do you want to completely remove the LOCAL installation"; then
@@ -140,14 +170,23 @@ if [ ${#GLOBAL_FILES_FOUND[@]} -gt 0 ]; then
     for file in "${GLOBAL_FILES_FOUND[@]}"; do
         echo " - $file"
     done
+    global_version=$(get_installed_version "$GLOBAL_BIN" || true)
+    if [ -n "$global_version" ]; then
+        echo " - version: $global_version"
+    fi
     echo ""
     
-    echo "Note: Removing global files requires root privileges (sudo)."
+    if [ -n "$SUDO" ]; then
+        echo "Note: Removing global files requires root privileges (sudo)."
+    fi
     if ask_confirm "Do you want to completely remove the GLOBAL installation"; then
-        echo -e "${GREEN}-> Removing global files (you might be asked for your password)...${NC}"
+        echo -e "${GREEN}-> Removing global files...${NC}"
         for file in "${GLOBAL_FILES_FOUND[@]}"; do
-            sudo rm -f "$file"
-            echo "   Deleted: $file"
+            if $SUDO rm -f -- "$file"; then
+                echo "   Deleted: $file"
+            else
+                echo "   ERROR: Could not delete $file"
+            fi
         done
         GLOBAL_UNINSTALLED=true
         echo -e "${GREEN}-> Global installation successfully removed.${NC}\n"
@@ -163,7 +202,6 @@ fi
 # ---------------------------------------------------------
 echo -e "${MAG}[3/3] Checking for persisted data...${NC}"
 
-USER_HOME=$(resolve_user_home)
 OLD_CACHE_DIR="$USER_HOME/.cache/sleephistory"      # used by older versions
 NEW_DATA_DIR=$(resolve_data_dir "$USER_HOME")       # current data directory
 
@@ -220,8 +258,8 @@ if [ "$LOCAL_UNINSTALLED" = true ] || [ "$GLOBAL_UNINSTALLED" = true ] || [ "$DA
     # Update desktop database if the command is available to remove the app from app launchers
     if command -v update-desktop-database &> /dev/null; then
         echo "Updating desktop database..."
-        update-desktop-database "$HOME/.local/share/applications" &> /dev/null || true
-        sudo update-desktop-database "/usr/share/applications" &> /dev/null || true
+        update-desktop-database "$USER_HOME/.local/share/applications" &> /dev/null || true
+        $SUDO update-desktop-database "/usr/share/applications" &> /dev/null || true
     fi
     echo -e "\n${GREEN}Uninstallation complete. sleephistory has been removed.${NC}"
 else
