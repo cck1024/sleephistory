@@ -25,8 +25,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "Colors.h"
 #include "Requirements.h"
 
-static constexpr auto VERSION = "1.0.6";
-static constexpr auto BUILD = "2026-11-15";
+static constexpr auto VERSION = "1.1.0";
+static constexpr auto BUILD = "2026-12-23";
 
 inline std::string get_help_text() {
     return

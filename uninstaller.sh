@@ -39,11 +39,64 @@ GLOBAL_DESKTOP="/usr/share/applications/sleephistory.desktop"
 # Variables to track what was uninstalled
 LOCAL_UNINSTALLED=false
 GLOBAL_UNINSTALLED=false
+DATA_UNINSTALLED=false
+
+# Resolves the home directory of the real user (needed when run with sudo)
+resolve_user_home() {
+    if [ -n "${SUDO_USER:-}" ] && [ -n "${SUDO_UID:-}" ]; then
+        local user_home
+        user_home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+        if [ -n "$user_home" ]; then
+            printf '%s\n' "$user_home"
+            return 0
+        fi
+    fi
+    printf '%s\n' "$HOME"
+}
+
+# Mirrors the resolution used by the program itself (see JournalBackend.cpp):
+# $XDG_DATA_HOME (if set and absolute) or $HOME/.local/share
+resolve_data_dir() {
+    local user_home="$1"
+    local xdg="${XDG_DATA_HOME:-}"
+    if [ -n "$xdg" ] && [[ "$xdg" == /* ]] && [ -z "${SUDO_USER:-}" ]; then
+        printf '%s\n' "${xdg%/}/sleephistory"
+    else
+        printf '%s\n' "${user_home}/.local/share/sleephistory"
+    fi
+}
+
+# Safely removes a directory.
+# Refuses anything that is not a plain absolute path living directly inside
+# the given home directory, so a broken variable can never turn into
+# 'rm -rf /' or similar.
+safe_remove_dir() {
+    local target="$1"
+    local home_dir="$2"
+
+    [ -n "$target" ] || return 1        # empty variable
+    [ "$target" != "/" ] || return 1    # filesystem root
+    case "$target" in
+        /*) ;;                          # must be absolute
+        *) return 1 ;;
+    esac
+    case "$target" in
+        *"/.."*) return 1 ;;            # no parent references inside the path
+        *) ;;
+    esac
+    [ -d "$target" ] || return 1        # must be an existing directory
+    case "$target" in
+        "$home_dir"/*) ;;               # must live inside the user's home
+        *) return 1 ;;
+    esac
+
+    rm -rf -- "$target"
+}
 
 # ---------------------------------------------------------
 # STEP 1: Check for Local Installation
 # ---------------------------------------------------------
-echo -e "${MAG}[1/2] Checking for LOCAL installation...${NC}"
+echo -e "${MAG}[1/3] Checking for LOCAL installation...${NC}"
 
 LOCAL_FILES_FOUND=()
 [ -f "$LOCAL_BIN" ] && LOCAL_FILES_FOUND+=("$LOCAL_BIN")
@@ -75,7 +128,7 @@ fi
 # ---------------------------------------------------------
 # STEP 2: Check for Global Installation
 # ---------------------------------------------------------
-echo -e "${MAG}[2/2] Checking for GLOBAL installation...${NC}"
+echo -e "${MAG}[2/3] Checking for GLOBAL installation...${NC}"
 
 GLOBAL_FILES_FOUND=()
 [ -f "$GLOBAL_BIN" ] && GLOBAL_FILES_FOUND+=("$GLOBAL_BIN")
@@ -106,10 +159,63 @@ else
 fi
 
 # ---------------------------------------------------------
-# STEP 3: Cleanup and Exit
+# STEP 3: Remove persisted data directories
+# ---------------------------------------------------------
+echo -e "${MAG}[3/3] Checking for persisted data...${NC}"
+
+USER_HOME=$(resolve_user_home)
+OLD_CACHE_DIR="$USER_HOME/.cache/sleephistory"      # used by older versions
+NEW_DATA_DIR=$(resolve_data_dir "$USER_HOME")       # current data directory
+
+# 3a: old cache directory (only relevant for installations from older versions)
+if [ -d "$OLD_CACHE_DIR" ]; then
+    echo "Found old cache directory: '$OLD_CACHE_DIR'"
+    echo "Note: it is no longer used by the current version."
+    if ask_confirm "Do you want to remove the OLD cache directory"; then
+        if safe_remove_dir "$OLD_CACHE_DIR" "$USER_HOME"; then
+            echo -e "${GREEN}-> Old cache directory removed.${NC}"
+            DATA_UNINSTALLED=true
+        else
+            echo -e "${YELLOW}Warning: Unexpected path, '$OLD_CACHE_DIR' was kept.${NC}"
+        fi
+    else
+        echo -e "${YELLOW}-> Keeping old cache directory.${NC}\n"
+    fi
+else
+    echo "No old cache directory found."
+fi
+
+# 3b: current data directory
+if [ -d "$NEW_DATA_DIR" ]; then
+    echo ""
+    echo "Found data directory: '$NEW_DATA_DIR'"
+    if [ -f "$NEW_DATA_DIR/DATA-README.txt" ]; then
+        echo "It contains the sleephistory marker file 'DATA-README.txt'."
+    else
+        echo -e "${YELLOW}Warning: the marker file 'DATA-README.txt' is missing, make sure this is the right directory.${NC}"
+    fi
+    echo "Removing it means losing all persisted history (sleephistory has to re-parse the journal)."
+    if ask_confirm "Do you want to remove the DATA directory"; then
+        if safe_remove_dir "$NEW_DATA_DIR" "$USER_HOME"; then
+            echo -e "${GREEN}-> Data directory removed.${NC}"
+            DATA_UNINSTALLED=true
+        else
+            echo -e "${YELLOW}Warning: Unexpected path, '$NEW_DATA_DIR' was kept.${NC}"
+        fi
+    else
+        echo -e "${YELLOW}-> Keeping data directory.${NC}\n"
+    fi
+else
+    echo "No data directory found."
+fi
+
+echo ""
+
+# ---------------------------------------------------------
+# STEP 4: Cleanup and Exit
 # ---------------------------------------------------------
 
-if [ "$LOCAL_UNINSTALLED" = true ] || [ "$GLOBAL_UNINSTALLED" = true ]; then
+if [ "$LOCAL_UNINSTALLED" = true ] || [ "$GLOBAL_UNINSTALLED" = true ] || [ "$DATA_UNINSTALLED" = true ]; then
     echo -e "${MAG}Running post-uninstall cleanup...${NC}"
     # Update desktop database if the command is available to remove the app from app launchers
     if command -v update-desktop-database &> /dev/null; then

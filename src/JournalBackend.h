@@ -58,6 +58,8 @@ private:
 
     // --- CACHE INITIALISIERUNG ---
     void initCache(bool no_cache);
+    // --- MARKER DATEI (identifies the data directory for users & cleanup tools) ---
+    void ensureDataMarker(const filesystem::path &app_data);
     // --- INDEX DATEI AKTUALISIEREN ---
     void updateBootIndex();
     int getSessionIdByTimestamp(uint64_t ts_us);

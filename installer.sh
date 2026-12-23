@@ -23,6 +23,60 @@ ask_confirm() {
     done
 }
 
+# Resolves the home directory of the real user.
+# When the installer is started with sudo, $HOME points to /root, so the
+# invoking user must be resolved via SUDO_USER.
+resolve_user_home() {
+    if [ -n "${SUDO_USER:-}" ] && [ -n "${SUDO_UID:-}" ]; then
+        local user_home
+        user_home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+        if [ -n "$user_home" ]; then
+            printf '%s\n' "$user_home"
+            return 0
+        fi
+    fi
+    printf '%s\n' "$HOME"
+}
+
+# Mirrors the resolution used by the program itself (see JournalBackend.cpp):
+# $XDG_DATA_HOME (if set and absolute) or $HOME/.local/share
+resolve_data_dir() {
+    local user_home="$1"
+    local xdg="${XDG_DATA_HOME:-}"
+    if [ -n "$xdg" ] && [[ "$xdg" == /* ]] && [ -z "${SUDO_USER:-}" ]; then
+        printf '%s\n' "${xdg%/}/sleephistory"
+    else
+        printf '%s\n' "${user_home}/.local/share/sleephistory"
+    fi
+}
+
+# Safely removes a directory.
+# Refuses anything that is not a plain absolute path living directly inside
+# the given home directory, so a broken variable can never turn into
+# 'rm -rf /' or similar.
+safe_remove_dir() {
+    local target="$1"
+    local home_dir="$2"
+
+    [ -n "$target" ] || return 1        # empty variable
+    [ "$target" != "/" ] || return 1    # filesystem root
+    case "$target" in
+        /*) ;;                          # must be absolute
+        *) return 1 ;;
+    esac
+    case "$target" in
+        *"/.."*) return 1 ;;            # no parent references inside the path
+        *) ;;
+    esac
+    [ -d "$target" ] || return 1        # must be an existing directory
+    case "$target" in
+        "$home_dir"/*) ;;               # must live inside the user's home
+        *) return 1 ;;
+    esac
+
+    rm -rf -- "$target"
+}
+
 echo -e "${MAG}========================================${NC}"
 echo -e "${MAG}    sleephistory Installer Started      ${NC}"
 echo -e "${MAG}========================================${NC}\n"
@@ -30,7 +84,7 @@ echo -e "${MAG}========================================${NC}\n"
 # ---------------------------------------------------------
 # STEP 1: Select and prepare the application binary
 # ---------------------------------------------------------
-echo -e "${MAG}[1/3] Preparing the application file (Binary)${NC}"
+echo -e "${MAG}[1/4] Preparing the application file (Binary)${NC}"
 echo "It is highly recommended to compile the program natively on your system,"
 echo "as this generally provides better performance and system compatibility."
 echo ""
@@ -89,7 +143,7 @@ fi
 # ---------------------------------------------------------
 # STEP 2: Verify assets
 # ---------------------------------------------------------
-echo -e "${MAG}[2/3] Checking assets (Icon & Desktop entry)${NC}"
+echo -e "${MAG}[2/4] Checking assets (Icon & Desktop entry)${NC}"
 
 ASSET_DIR="./assets"
 FILE_ICON="$ASSET_DIR/sleephistory.png"
@@ -109,9 +163,66 @@ else
 fi
 
 # ---------------------------------------------------------
-# STEP 3: Choose installation target scope
+# STEP 3: Migrate old cache data to the new data directory
 # ---------------------------------------------------------
-echo -e "${MAG}[3/3] Installation${NC}"
+# Older versions stored their (essential) data in ~/.cache/sleephistory, which
+# cleanup tools may delete. The program now uses the XDG data directory instead.
+echo -e "${MAG}[3/4] Migrating data (old cache -> data directory)${NC}"
+
+USER_HOME=$(resolve_user_home)
+OLD_CACHE_DIR="$USER_HOME/.cache/sleephistory"
+NEW_DATA_DIR=$(resolve_data_dir "$USER_HOME")
+
+if [ ! -d "$OLD_CACHE_DIR" ]; then
+    echo "No old cache directory found ('$OLD_CACHE_DIR'), nothing to migrate."
+    echo -e "${GREEN}-> Nothing to do.${NC}\n"
+elif [ -d "$NEW_DATA_DIR" ] && [ -n "$(ls -A "$NEW_DATA_DIR" 2>/dev/null)" ]; then
+    # The new directory already contains data: it takes precedence, the program
+    # never reads the old directory anyway.
+    echo "The new data directory '$NEW_DATA_DIR' already contains data."
+    echo "It takes precedence, so the old directory '$OLD_CACHE_DIR' is left untouched."
+    echo -e "${YELLOW}-> Migration skipped.${NC}\n"
+else
+    echo "Found old cache directory: '$OLD_CACHE_DIR'"
+    echo "It will be copied to the new data directory: '$NEW_DATA_DIR'"
+    echo "The copy is verified afterwards, the old directory is only removed if"
+    echo "everything was copied successfully."
+
+    if ask_confirm "Should the data be migrated now"; then
+        echo -e "${GREEN}-> Creating '$NEW_DATA_DIR' and copying data...${NC}"
+        mkdir -p "$NEW_DATA_DIR"
+
+        if cp -a "$OLD_CACHE_DIR/." "$NEW_DATA_DIR/"; then
+            # Verify the copy by comparing both directories recursively
+            if diff -r "$OLD_CACHE_DIR" "$NEW_DATA_DIR" > /dev/null 2>&1; then
+                echo -e "${GREEN}-> Copy completed and verified successfully.${NC}"
+
+                if ask_confirm "Delete the old directory '$OLD_CACHE_DIR' now"; then
+                    if safe_remove_dir "$OLD_CACHE_DIR" "$USER_HOME"; then
+                        echo -e "${GREEN}-> Old cache directory removed.${NC}"
+                    else
+                        echo -e "${YELLOW}Warning: Could not remove '$OLD_CACHE_DIR' (unexpected path), it was kept.${NC}"
+                    fi
+                else
+                    echo -e "${YELLOW}Note: The old directory '$OLD_CACHE_DIR' was kept and can be removed manually.${NC}"
+                fi
+            else
+                echo -e "${RED}Verification failed: the copy does not match the old directory.${NC}"
+                echo -e "${RED}The old directory '$OLD_CACHE_DIR' was kept, nothing was deleted.${NC}"
+            fi
+        else
+            echo -e "${RED}Error: Copying the data failed. The old directory was kept.${NC}"
+        fi
+    else
+        echo -e "${YELLOW}-> Migration skipped, the old directory was kept.${NC}"
+    fi
+    echo ""
+fi
+
+# ---------------------------------------------------------
+# STEP 4: Choose installation target scope
+# ---------------------------------------------------------
+echo -e "${MAG}[4/4] Installation${NC}"
 echo "Should the program be installed for ALL users on this system (requires root privileges)"
 echo "or only LOCALLY for the current user?"
 echo "  1) All users (Global)"

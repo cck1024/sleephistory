@@ -20,6 +20,62 @@ using namespace std;
 #include "JournalBackend.h"
 
 
+// ---  DATENORDNER AUFLOESEN ---
+// The data directory is essential (it makes sleephistory persistent to journal
+// rotations), so it lives in the XDG data directory instead of ~/.cache which
+// cleanup tools may delete.
+// Resolution: $XDG_DATA_HOME (if set and absolute) or $HOME/.local/share
+static bool resolveDataDir(filesystem::path &out_dir, string &error_reason) {
+    filesystem::path base_dir;
+
+    const char *xdg_env = getenv("XDG_DATA_HOME");
+    if (xdg_env && *xdg_env) {
+        filesystem::path xdg_path(xdg_env);
+        if (xdg_path.is_absolute()) { // relative values are ignored, like XDG spec
+            base_dir = xdg_path;
+        }
+    }
+
+    if (base_dir.empty()) {
+        const char *home_env = getenv("HOME");
+        if (!home_env || !*home_env) { // Kein Home-Verzeichnis, kein Cache
+            error_reason = "your home directory does not exist or is not accessible";
+            return false;
+        }
+        base_dir = filesystem::path(home_env) / ".local" / "share";
+    }
+
+    out_dir = base_dir / "sleephistory";
+    return true;
+}
+
+// ---  MARKER DATEI ---
+// Writes a small marker file into the data directory so that users and cleanup
+// tools can identify it as essential sleephistory data.
+void JournalBackend::ensureDataMarker(const filesystem::path &app_data) {
+    filesystem::path marker = app_data / "DATA-README.txt";
+    if (filesystem::exists(marker)) {
+        return; // marker already exists, keep it untouched
+    }
+    try {
+        ofstream file(marker, ios::out);
+        if (!file) {
+            LOG_DEBUG("Failed to create data marker file: " + marker.string());
+            return;
+        }
+        file << "This directory contains essential sleephistory data.\n"
+             << "\n"
+             << "It stores the session cache and the boot index. Deleting it is safe,\n"
+             << "but sleephistory then has to re-parse the whole journal, and history\n"
+             << "older than the journal retention time is lost permanently.\n"
+             << "\n"
+             << "To disable caching without losing data, create an empty file called\n"
+             << "'donotcache' in this directory.\n";
+    } catch (...) {
+        LOG_DEBUG("Failed to write data marker file.");
+    }
+}
+
 // ---  CACHE INITIALISIERUNG ---
 void JournalBackend::initCache(bool no_cache) {
     if (no_cache) {
@@ -27,38 +83,32 @@ void JournalBackend::initCache(bool no_cache) {
         LOG_DEBUG("Caching disabled via --no-cache.");
         return;
     }
-    const char *home_env = getenv("HOME");
-    if (!home_env) { // Kein Home-Verzeichnis, kein Cache
-        cerr << "\nThis can take longer as caching is disabled, because your home directory does not exist or is not accessible." << endl;
+
+    // 1. Datenordner bestimmen ($XDG_DATA_HOME oder ~/.local/share)
+    filesystem::path app_data;
+    string reason;
+    if (!resolveDataDir(app_data, reason)) {
+        cerr << "\nThis can take longer as caching is disabled, because " << reason << "." << endl;
         return;
     }
-
-    filesystem::path base_cache = string(home_env) + "/.cache";
-
-    // 1. Pruefen, ob ~/.cache existiert
-    if (!filesystem::exists(base_cache)) {
-        cerr << "\nThis can take longer as caching is disabled, because your ~/.cache directory does not exist or is not accessible." << endl;
-        return;
-    }
-
-    filesystem::path app_cache = base_cache / "sleephistory";
 
     // 2. Pruefen, ob der User das Cachen explizit verboten hat
-    if (filesystem::exists(app_cache / "donotcache")) {
-        cerr << "\nThis can take longer as caching is disabled ('" << app_cache.string() << "/donotcache' file exists, remove it to enable caching)" << endl;
+    if (filesystem::exists(app_data / "donotcache")) {
+        cerr << "\nThis can take longer as caching is disabled ('" << app_data.string() << "/donotcache' file exists, remove it to enable caching)" << endl;
         LOG_DEBUG("Caching disabled via donotcache file.");
         return;
     }
 
     // 3. Versuchen, die Ordnerstruktur anzulegen
     try {
-        filesystem::create_directories(app_cache / "sessions");
+        filesystem::create_directories(app_data / "sessions");
+        ensureDataMarker(app_data);
         caching_enabled = true;
-        cache_dir = app_cache.string();
-        LOG_DEBUG("Cache dir initialized: " + cache_dir);
+        cache_dir = app_data.string();
+        LOG_DEBUG("Data dir initialized: " + cache_dir);
     } catch (...) {
-        cerr << "\nThis can take longer as caching is disabled, because creating ~/.cache/sleephistory directory or files in this directory failed." << endl;
-        LOG_DEBUG("Failed to create cache directories.");
+        cerr << "\nThis can take longer as caching is disabled, because creating the directory '" << app_data.string() << "' or files in it failed." << endl;
+        LOG_DEBUG("Failed to create data directories.");
         return;
     }
 

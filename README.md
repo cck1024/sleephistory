@@ -157,22 +157,27 @@ To uninstall you can run the uninstall script.
 ./uninstaller.sh
 ```
 
-### Cache
+### Data directory
 
-Whether you install sleephistory or not, the moment you start the program it creates a cache in your users .cache directory:
+Whether you install sleephistory or not, the moment you start the program it creates a data directory. It lives in the XDG data directory (`$XDG_DATA_HOME` if set, otherwise `~/.local/share`):
 
 ```bash
-$ ls -l ~/.cache/sleephistory/
+$ ls -l ~/.local/share/sleephistory/
 total 25
 -rw-rw-r-- 1 user user  2814 Sep 28 21:07  boot_ids
+-rw-rw-r-- 1 user user   341 Sep 28 21:07  DATA-README.txt
 drwxrwxr-x 2 user user  4096 Sep 21 20:01  sessions
 ```
 
-- The uninstall script does NOT touch this directory.
+- `DATA-README.txt` is a small marker file which identifies this directory as essential sleephistory data (it is created automatically on the first start).
 
-- This directory should NOT be removed, as it makes sleephistory persistent to journal rotations.
+- This directory should NOT be removed, as it makes sleephistory persistent to journal rotations. Only remove it if you are okay with losing this persistence.
 
-- Only remove this cache if you are okay with losing this persistence. 
+- The uninstall script asks you separately whether it should remove this directory.
+
+- **Migration:** Older versions stored this data in `~/.cache/sleephistory`, which cleanup tools may delete. The current version uses the data directory above. *installer.sh* migrates the old data automatically: it copies it, verifies the copy and only then offers to delete the old directory. If the new directory already contains data, it takes precedence and the old directory is left untouched.
+
+- The program itself only ever reads the new data directory, the old `~/.cache` directory is ignored.
 
 - [Learn more about caching](#caching)
 
@@ -430,14 +435,14 @@ SleepHistory uses caching to MASSIVELY improve performance and survive journal r
 
 Caching requires:
 
-1. A ~/.cache directory which is accessible by executing user
-2. Read and Write permission in ~/.cache/sleephistory/
-3. ~/.cache/sleephistory/donotcache to NOT exist.
+1. An accessible data directory (`$XDG_DATA_HOME` if set, otherwise `~/.local/share`)
+2. Read and Write permission in that directory's `sleephistory` folder
+3. `<data-dir>/sleephistory/donotcache` to NOT exist.
 
-That's right, caching can be permanently DISABLED by creating an empty _donotcache_ file in sleephistory's cache directory.
+That's right, caching can be permanently DISABLED by creating an empty _donotcache_ file in sleephistory's data directory.
 
 ```bash
-$ touch ~/.cache/sleephistory/donotcache
+$ touch ~/.local/share/sleephistory/donotcache
 ```
 
 To disable caching for a single run it is also possible to start sleephistory with the `--no-cache` argument.

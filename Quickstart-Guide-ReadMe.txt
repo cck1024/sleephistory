@@ -86,14 +86,18 @@ If you don't want the program anymore, just run:
 Follow the prompts to clean up all files from your system.
 
 NOTE ON DATA:
-Even after using the uninstaller, a small data folder remains at:
-~/.cache/sleephistory/
+SleepHistory stores its data in:
+~/.local/share/sleephistory/
+(or in "$XDG_DATA_HOME/sleephistory" if that variable is set)
 
 This folder is an "essential index." It stores processed data to make the
 app much faster and allows it to keep track of logs even when they are
-rotated by the system. The uninstaller does NOT delete this to prevent
-accidental loss of your history.
+rotated by the system. The uninstaller asks you separately whether it
+should delete this folder, to prevent accidental loss of your history.
 
-If you are sure you will NEVER use SleepHistory again and want to wipe
-everything, you can manually delete that folder.
+UPDATING FROM AN OLDER VERSION:
+Older versions stored this data in ~/.cache/sleephistory/. When you run
+./installer.sh to update, it copies the old data into the new folder,
+verifies the copy, and only then asks you whether the old folder should
+be deleted. Nothing is ever deleted before the copy succeeded.
 ===============================================================================

@@ -90,16 +90,21 @@ Wenn du das Programm nicht mehr möchtest, starte einfach:
 
 Folge den Abfragen, um alle Dateien von deinem System zu löschen.
 
-HINWEIS BEZÜGLICH DES CACHE ORDNERS:
-Selbst nach der Deinstallation bleibt ein kleiner Datenordner hier bestehen:
-~/.cache/sleephistory/
+HINWEIS BEZÜGLICH DES DATENORDNERS:
+SleepHistory speichert seine Daten hier:
+~/.local/share/sleephistory/
+(oder in "$XDG_DATA_HOME/sleephistory", falls diese Variable gesetzt ist)
 
 Dieser Ordner ist ein "essenzieller Index". Er speichert verarbeitete Daten,
 um die App massiv zu beschleunigen. Außerdem hilft er dabei, den Verlauf
 lückenlos anzuzeigen, selbst wenn alte System-Logs gelöscht werden.
-Der Uninstaller löscht diesen Ordner NICHT, um versehentlichen Datenverlust
-deiner Historie zu vermeiden.
+Der Uninstaller fragt separat nach, ob er diesen Ordner löschen soll, um
+versehentlichen Datenverlust deiner Historie zu vermeiden.
 
-Wenn du sicher bist, dass du SleepHistory NIE wieder benutzen wirst und
-wirklich alles löschen möchtest, kannst du diesen Ordner manuell löschen.
+AKTUALISIERUNG VON EINER ÄLTEREN VERSION:
+Ältere Versionen haben diese Daten in ~/.cache/sleephistory/ gespeichert.
+Wenn du zum Aktualisieren ./installer.sh ausführst, werden die alten Daten
+in den neuen Ordner kopiert, die Kopie wird überprüft und erst danach wird
+gefragt, ob der alte Ordner gelöscht werden soll. Es wird niemals gelöscht,
+bevor das kopieren erfolgreich war.
 ===============================================================================
